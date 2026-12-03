@@ -21,11 +21,11 @@ export const academicProjects: AcademicProject[] = [
     githubUrl: 'https://github.com/andrejgruevski/APS',
   },
   {
-    title: 'Structural Programming',
+    title: 'Data Science & Machine Learning',
     description:
-      'Solved lab exercises and exam problems focused on fundamental C++ programming concepts, algorithms, and structured programming techniques.',
-    technologies: ['C++', 'Algorithms', 'Pointers', 'Structured Programming'],
-    githubUrl: 'https://github.com/andrejgruevski/SP',
+      'Academic projects and Jupyter notebooks exploring data cleaning, exploratory data analysis, preprocessing, statistical analysis, and introductory machine learning techniques.',
+    technologies: ['Python', 'Pandas', 'NumPy', 'Scikit-learn', 'Jupyter Notebook', 'Machine Learning'],
+    githubUrl: 'https://github.com/andrejgruevski/data-science',
   },
   {
     title: 'Internet Programming',

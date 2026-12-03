@@ -1,11 +1,11 @@
 import { MotionConfig } from "framer-motion";
 import { Toaster } from "@/components/ui/toaster";
-import Index from "./pages/Index";
+import HomePage from "./pages/HomePage";
 
 const App = () => (
     <MotionConfig reducedMotion="user">
         <Toaster />
-        <Index />
+        <HomePage />
     </MotionConfig>
 );
 

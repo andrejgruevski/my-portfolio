@@ -8,7 +8,7 @@ import { Skills } from '@/components/Skills';
 import { Contact } from '@/components/Contact';
 import { Footer } from '@/components/Footer';
 
-const Index = () => {
+const HomePage = () => {
   useEffect(() => {
     const targetId = decodeURIComponent(window.location.hash.slice(1));
     if (!targetId) return;
@@ -38,4 +38,4 @@ const Index = () => {
   );
 };
 
-export default Index;
+export default HomePage;
