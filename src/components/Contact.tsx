@@ -1,11 +1,15 @@
 import { motion, useInView } from 'framer-motion';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Send, Mail, MapPin, MessageSquare, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
 const CONTACT_EMAIL = 'andrejgruevski1@gmail.com';
-const FORMSPREE_ENDPOINT = import.meta.env.VITE_FORMSPREE_ENDPOINT?.trim();
+const CONTACT_API_URL = import.meta.env.VITE_CONTACT_API_URL?.trim();
+const TURNSTILE_SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY?.trim();
+const USE_CONTACT_API = Boolean(CONTACT_API_URL);
+const USE_TURNSTILE = USE_CONTACT_API && Boolean(TURNSTILE_SITE_KEY);
+const TURNSTILE_SCRIPT_ID = 'cf-turnstile-script';
 
 type FieldName = 'name' | 'email' | 'subject' | 'message';
 type FormErrors = Partial<Record<FieldName, string>>;
@@ -18,15 +22,23 @@ const validate = (values: Record<FieldName, string>): FormErrors => {
 
   if (values.name.length < 2) {
     errors.name = 'Please enter your name.';
+  } else if (values.name.length > 80) {
+    errors.name = 'Please keep your name under 80 characters.';
   }
   if (!emailPattern.test(values.email)) {
     errors.email = 'Please enter a valid email address.';
+  } else if (values.email.length > 254) {
+    errors.email = 'Please enter a shorter email address.';
   }
   if (values.subject.length < 3) {
     errors.subject = 'Please add a subject.';
+  } else if (values.subject.length > 150) {
+    errors.subject = 'Please keep the subject under 150 characters.';
   }
   if (values.message.length < 10) {
     errors.message = 'Please write a message of at least 10 characters.';
+  } else if (values.message.length > 3500) {
+    errors.message = 'Please keep your message under 3,500 characters.';
   }
 
   return errors;
@@ -43,7 +55,75 @@ export const Contact = () => {
   const { toast } = useToast();
   const [status, setStatus] = useState<SubmissionStatus>('idle');
   const [errors, setErrors] = useState<FormErrors>({});
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const turnstileContainerRef = useRef<HTMLDivElement>(null);
+  const turnstileWidgetId = useRef<string | null>(null);
   const isSubmitting = status === 'submitting';
+
+  useEffect(() => {
+    if (!USE_TURNSTILE) return;
+
+    let cancelled = false;
+    const container = turnstileContainerRef.current;
+
+    const renderWidget = () => {
+      if (
+        cancelled ||
+        !container ||
+        !window.turnstile ||
+        turnstileWidgetId.current !== null
+      ) {
+        return;
+      }
+
+      turnstileWidgetId.current = window.turnstile.render(container, {
+        sitekey: TURNSTILE_SITE_KEY as string,
+        action: 'contact',
+        theme: 'dark',
+        appearance: 'interaction-only',
+        size: 'flexible',
+        callback: (token) => setTurnstileToken(token),
+        'expired-callback': () => setTurnstileToken(''),
+        'error-callback': () => setTurnstileToken(''),
+      });
+    };
+
+    const existingScript = document.getElementById(
+      TURNSTILE_SCRIPT_ID,
+    ) as HTMLScriptElement | null;
+
+    if (existingScript) {
+      if (window.turnstile) {
+        renderWidget();
+      } else {
+        existingScript.addEventListener('load', renderWidget);
+      }
+    } else {
+      const script = document.createElement('script');
+      script.id = TURNSTILE_SCRIPT_ID;
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+      script.async = true;
+      script.defer = true;
+      script.addEventListener('load', renderWidget);
+      document.head.appendChild(script);
+    }
+
+    return () => {
+      cancelled = true;
+      if (turnstileWidgetId.current !== null && window.turnstile) {
+        window.turnstile.remove(turnstileWidgetId.current);
+        turnstileWidgetId.current = null;
+      }
+    };
+  }, []);
+
+  const resetTurnstile = () => {
+    setTurnstileToken('');
+    if (turnstileWidgetId.current !== null && window.turnstile) {
+      window.turnstile.reset(turnstileWidgetId.current);
+    }
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -65,6 +145,7 @@ export const Contact = () => {
     };
 
     setStatus('idle');
+    setErrorMessage(null);
 
     const nextErrors = validate(values);
     setErrors(nextErrors);
@@ -75,9 +156,9 @@ export const Contact = () => {
       return;
     }
 
-    // Without a configured endpoint, prepare the message in the visitor's email app.
-    // The form must never claim the message was sent in this mode.
-    if (!FORMSPREE_ENDPOINT) {
+    // Without a configured Worker URL, prepare the message in the visitor's
+    // email app. The form must never claim the message was sent in this mode.
+    if (!CONTACT_API_URL) {
       const body = `Name: ${values.name}\nEmail: ${values.email}\n\n${values.message}`;
       const mailtoUrl = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(values.subject)}&body=${encodeURIComponent(body)}`;
 
@@ -86,10 +167,32 @@ export const Contact = () => {
       return;
     }
 
+    if (!TURNSTILE_SITE_KEY) {
+      setStatus('error');
+      setErrorMessage('The contact form is not fully configured yet.');
+      toast({
+        title: 'Message could not be sent',
+        description: `Please email me directly at ${CONTACT_EMAIL}.`,
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    if (!turnstileToken) {
+      setStatus('error');
+      setErrorMessage('Please complete the verification challenge before sending.');
+      toast({
+        title: 'Verification required',
+        description: 'Complete the verification challenge and try again.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
     setStatus('submitting');
 
     try {
-      const response = await fetch(FORMSPREE_ENDPOINT, {
+      const response = await fetch(CONTACT_API_URL, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -100,23 +203,43 @@ export const Contact = () => {
           email: values.email,
           subject: values.subject,
           message: values.message,
-          _subject: values.subject,
-          _replyto: values.email,
+          company: '',
+          turnstileToken,
         }),
       });
 
-      if (!response.ok) {
-        throw new Error(`Form submission failed with status ${response.status}`);
+      let data: { ok?: boolean; error?: string } | null = null;
+      try {
+        data = (await response.json()) as { ok?: boolean; error?: string };
+      } catch {
+        data = null;
+      }
+
+      if (!response.ok || data?.ok !== true) {
+        throw new Error(
+          data?.error || `Message delivery failed with status ${response.status}.`,
+        );
       }
 
       form.reset();
+      resetTurnstile();
       setStatus('success');
       toast({
         title: 'Message sent!',
         description: "Thank you for reaching out. I'll get back to you soon.",
       });
     } catch (error) {
+      resetTurnstile();
       console.error('Contact form submission failed:', error);
+
+      const rawMessage = error instanceof Error ? error.message : '';
+      const isNetworkError =
+        !rawMessage || /failed to fetch|networkerror|load failed/i.test(rawMessage);
+      const message = isNetworkError
+        ? 'Network error. Please check your connection and try again.'
+        : rawMessage;
+
+      setErrorMessage(message);
       setStatus('error');
       toast({
         title: 'Message could not be sent',
@@ -233,6 +356,7 @@ export const Contact = () => {
                     id="name"
                     name="name"
                     required
+                    maxLength={80}
                     autoComplete="name"
                     aria-invalid={Boolean(errors.name)}
                     aria-describedby={errors.name ? 'name-error' : undefined}
@@ -254,6 +378,7 @@ export const Contact = () => {
                     id="email"
                     name="email"
                     required
+                    maxLength={254}
                     autoComplete="email"
                     aria-invalid={Boolean(errors.email)}
                     aria-describedby={errors.email ? 'email-error' : undefined}
@@ -277,6 +402,7 @@ export const Contact = () => {
                   id="subject"
                   name="subject"
                   required
+                  maxLength={150}
                   aria-invalid={Boolean(errors.subject)}
                   aria-describedby={errors.subject ? 'subject-error' : undefined}
                   className={inputClass(Boolean(errors.subject))}
@@ -298,6 +424,7 @@ export const Contact = () => {
                   name="message"
                   required
                   rows={5}
+                  maxLength={3500}
                   aria-invalid={Boolean(errors.message)}
                   aria-describedby={errors.message ? 'message-error' : undefined}
                   className={`${inputClass(Boolean(errors.message))} resize-none`}
@@ -310,6 +437,10 @@ export const Contact = () => {
                 )}
               </div>
 
+              {USE_TURNSTILE && (
+                <div ref={turnstileContainerRef} aria-label="Verification challenge" />
+              )}
+
               <div aria-live="polite">
                 {status === 'success' && (
                   <div className="flex items-start gap-3 rounded-xl border border-primary/30 bg-primary/10 p-4 text-sm">
@@ -321,7 +452,7 @@ export const Contact = () => {
                   <div role="alert" className="flex items-start gap-3 rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm">
                     <AlertCircle className="mt-0.5 flex-shrink-0 text-destructive" size={18} aria-hidden="true" />
                     <p>
-                      Your message could not be sent. Please try again or email me directly at{' '}
+                      {errorMessage ?? 'Your message could not be sent.'} You can also email me directly at{' '}
                       <a href={`mailto:${CONTACT_EMAIL}`} className="underline underline-offset-2">
                         {CONTACT_EMAIL}
                       </a>
@@ -360,8 +491,8 @@ export const Contact = () => {
               </button>
 
               <p className="text-xs text-muted-foreground text-center">
-                {FORMSPREE_ENDPOINT
-                  ? 'Submitting sends your message through Formspree.'
+                {USE_CONTACT_API
+                  ? 'Submitting sends your message securely through Cloudflare and Discord.'
                   : 'Submitting opens your email app with the message prepared. It is not sent until you send it there.'}
               </p>
             </form>

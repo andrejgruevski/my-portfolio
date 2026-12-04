@@ -13,7 +13,7 @@ A responsive, dark-themed personal portfolio for Andrej Gruevski, a Full-Stack D
 - About section with focus, education, and language highlights
 - Academic Projects section linking to six course repositories
 - Categorized technical skill badges
-- Contact form with Formspree support and a mailto fallback
+- Contact form backed by a Cloudflare Worker, Turnstile verification, Discord notifications, and a mailto fallback
 - Accessible navigation, skip-to-content link, focus-visible styles, and screen-reader-friendly typing text
 - SEO metadata, Open Graph and Twitter cards, JSON-LD Person data, sitemap, and robots.txt
 - Automated deployment to GitHub Pages via GitHub Actions
@@ -27,6 +27,8 @@ A responsive, dark-themed personal portfolio for Andrej Gruevski, a Full-Stack D
 - Framer Motion 12
 - Radix UI Toast
 - Lucide React icons
+- Cloudflare Workers and Turnstile
+- Discord webhooks
 - ESLint and TypeScript checks
 - GitHub Actions and GitHub Pages
 
@@ -37,6 +39,10 @@ A responsive, dark-themed personal portfolio for Andrej Gruevski, a Full-Stack D
 ├── .github/
 │   └── workflows/deploy.yml       # Lint, typecheck, build, and deploy to Pages
 ├── public/                        # Static assets (icons, preview, robots, sitemap)
+├── worker/                        # Cloudflare Worker: contact form -> Discord
+│   ├── src/index.ts
+│   ├── wrangler.toml
+│   └── README.md                  # Deployment and manual setup guide
 ├── src/
 │   ├── assets/                    # Profile image
 │   ├── components/                # Page sections and UI components
@@ -46,7 +52,7 @@ A responsive, dark-themed personal portfolio for Andrej Gruevski, a Full-Stack D
 │   ├── App.tsx
 │   ├── index.css                  # Design tokens, Tailwind layers, accessibility styles
 │   └── main.tsx
-├── .env.example                   # Optional Formspree configuration
+├── .env.example                   # Public Worker URL and Turnstile site key
 ├── index.html                     # SEO metadata and JSON-LD
 ├── tailwind.config.ts
 ├── tsconfig.app.json
@@ -85,28 +91,37 @@ npm run dev
 | `npm run build:dev` | Create a development-mode production build |
 | `npm run preview` | Preview the production build locally |
 | `npm run lint` | Run ESLint |
-| `npm run typecheck` | Check the app and Node TypeScript configurations |
+| `npm run typecheck` | Check the app, Node, and Worker TypeScript configurations |
 | `npm run deploy` | Publish `dist/` with the `gh-pages` package |
 
 ## Contact form configuration
 
 The contact form supports two modes.
 
-### 1. Formspree (direct submissions)
+### 1. Cloudflare Worker → Discord
 
-1. Create a form at [formspree.io](https://formspree.io).
-2. Copy `.env.example` to `.env`.
-3. Set the endpoint:
+The Worker in [`worker/`](worker/README.md) validates submissions, verifies a Turnstile token server-side, and posts a Discord embed to a private channel. It returns success only after Discord accepts the message.
 
-   ```bash
-   VITE_FORMSPREE_ENDPOINT=https://formspree.io/f/your-form-id
-   ```
+Public frontend values (safe to ship):
 
-When configured, the form submits directly and displays loading, success, and failure states.
+```bash
+VITE_CONTACT_API_URL=https://portfolio-contact.<your-subdomain>.workers.dev
+VITE_TURNSTILE_SITE_KEY=<your-public-site-key>
+```
+
+Manual setup is required:
+
+1. Create a Discord webhook in the private channel.
+2. Create a Turnstile widget for `andrejgruevski.github.io`.
+3. Store `DISCORD_WEBHOOK_URL` and `TURNSTILE_SECRET_KEY` as Worker secrets with `wrangler secret put`.
+4. Deploy the Worker with Wrangler.
+5. Add the two public variables above to the GitHub Actions repository variables.
+
+See [`worker/README.md`](worker/README.md) for the complete step-by-step guide, local testing instructions, and security notes. Never put the Discord webhook or Turnstile secret in a `VITE_*` variable.
 
 ### 2. Mailto fallback
 
-If `VITE_FORMSPREE_ENDPOINT` is unset or empty, submitting the form opens the visitor's email application with the name, email, subject, and message prepared. The site does not claim the message was sent until the visitor sends it from their email app.
+If `VITE_CONTACT_API_URL` is unset or empty, submitting the form opens the visitor's email application with the name, email, subject, and message prepared. The site does not claim the message was sent until the visitor sends it from their email app.
 
 ## Deployment
 
@@ -114,4 +129,4 @@ Pushing to `main` triggers the GitHub Actions workflow in `.github/workflows/dep
 
 Vite uses a relative base path (`./`) so assets work under the `/my-portfolio/` GitHub Pages subdirectory.
 
-To configure Formspree for the deployed site, add a repository variable named `VITE_FORMSPREE_ENDPOINT` under **Settings → Secrets and variables → Actions → Variables**. The workflow passes it to the build step. Leave it unset to keep the mailto fallback.
+To connect the deployed contact form, add repository variables named `VITE_CONTACT_API_URL` and `VITE_TURNSTILE_SITE_KEY` under **Settings → Secrets and variables → Actions → Variables**. The workflow passes them to the build step. Leave `VITE_CONTACT_API_URL` unset to keep the mailto fallback. The Worker itself is deployed separately from the `worker/` directory.

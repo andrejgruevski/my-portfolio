@@ -1,0 +1,16 @@
+{
+  "name": "portfolio-contact-worker",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Cloudflare Worker that validates portfolio contact submissions and forwards them to a private Discord channel.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3",
+    "wrangler": "^4.0.0"
+  }
+}

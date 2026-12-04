@@ -1,0 +1,10 @@
+# Copy this file to .dev.vars for local development.
+# .dev.vars is ignored by git and must never be committed.
+
+# Prefer a dedicated test channel/webhook for local runs so you do not spam
+# your production channel with test messages.
+DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/REPLACE_WITH_TEST_WEBHOOK"
+
+# Cloudflare's public "always passes" Turnstile test secret.
+# This is a documented test credential, not a real secret.
+TURNSTILE_SECRET_KEY="1x0000000000000000000000000000000AA"
