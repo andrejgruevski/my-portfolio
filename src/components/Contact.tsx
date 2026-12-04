@@ -1,19 +1,53 @@
 import { motion, useInView } from 'framer-motion';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Send, Mail, MapPin, MessageSquare, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
+import {
+  Send,
+  Mail,
+  MapPin,
+  MessageSquare,
+  Loader2,
+  CheckCircle2,
+  AlertCircle,
+  RefreshCw,
+  ExternalLink,
+} from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
 const CONTACT_EMAIL = 'andrejgruevski1@gmail.com';
+const PORTFOLIO_URL = 'https://andrejgruevski.github.io/my-portfolio/#contact';
 const CONTACT_API_URL = import.meta.env.VITE_CONTACT_API_URL?.trim();
 const TURNSTILE_SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY?.trim();
 const USE_CONTACT_API = Boolean(CONTACT_API_URL);
 const USE_TURNSTILE = USE_CONTACT_API && Boolean(TURNSTILE_SITE_KEY);
 const TURNSTILE_SCRIPT_ID = 'cf-turnstile-script';
+const TURNSTILE_SCRIPT_SRC =
+  'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+const TURNSTILE_SCRIPT_TIMEOUT_MS = 15_000;
+const TURNSTILE_RENDER_TIMEOUT_MS = 45_000;
+const TURNSTILE_INTERACTIVE_TIMEOUT_MS = 180_000;
 
 type FieldName = 'name' | 'email' | 'subject' | 'message';
 type FormErrors = Partial<Record<FieldName, string>>;
 type SubmissionStatus = 'idle' | 'submitting' | 'success' | 'error' | 'mailto';
+type TurnstileStatus =
+  | 'idle'
+  | 'loading'
+  | 'ready'
+  | 'verified'
+  | 'expired'
+  | 'error'
+  | 'timeout'
+  | 'unsupported'
+  | 'load-error';
+
+const TURNSTILE_FAILURE_STATUSES: TurnstileStatus[] = [
+  'expired',
+  'error',
+  'timeout',
+  'unsupported',
+  'load-error',
+];
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -49,6 +83,100 @@ const inputClass = (hasError: boolean) =>
     hasError ? 'border-destructive' : 'border-border'
   }`;
 
+const detectInAppBrowser = (): boolean => {
+  if (typeof navigator === 'undefined') return false;
+  const userAgent = navigator.userAgent || '';
+  return /Instagram|FBAN|FBAV|FB_IAB|Messenger|TikTok|musical_ly|Line\/|Snapchat|Pinterest|LinkedInApp|WhatsApp|; wv\)/i.test(
+    userAgent,
+  );
+};
+
+const getTurnstileStatusMessage = (status: TurnstileStatus): string => {
+  switch (status) {
+    case 'loading':
+      return 'Loading verification…';
+    case 'ready':
+      return 'Complete the verification challenge to enable sending.';
+    case 'verified':
+      return 'Verification complete. You can send your message.';
+    case 'expired':
+      return 'Verification expired. Please retry the challenge.';
+    case 'timeout':
+      return 'Verification timed out. Please retry the challenge.';
+    case 'error':
+      return 'Verification could not be completed. Please retry the challenge.';
+    case 'unsupported':
+      return 'Your browser could not run the verification challenge.';
+    case 'load-error':
+      return 'The verification challenge could not load.';
+    default:
+      return 'Complete the verification challenge to enable sending.';
+  }
+};
+
+let turnstileScriptPromise: Promise<void> | null = null;
+
+const loadTurnstileScript = (): Promise<void> => {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('Turnstile is unavailable.'));
+  }
+  if (window.turnstile) {
+    return Promise.resolve();
+  }
+  if (turnstileScriptPromise) {
+    return turnstileScriptPromise;
+  }
+
+  // Remove a stale/failed script before loading a fresh one.
+  document.getElementById(TURNSTILE_SCRIPT_ID)?.remove();
+
+  turnstileScriptPromise = new Promise<void>((resolve, reject) => {
+    const script = document.createElement('script');
+    script.id = TURNSTILE_SCRIPT_ID;
+    script.src = TURNSTILE_SCRIPT_SRC;
+    script.async = true;
+    script.defer = true;
+
+    let settled = false;
+    let timeoutId = 0;
+
+    function cleanup() {
+      script.removeEventListener('load', handleLoad);
+      script.removeEventListener('error', handleError);
+      window.clearTimeout(timeoutId);
+    }
+
+    function finish(error?: Error) {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (error) reject(error);
+      else resolve();
+    }
+
+    function handleLoad() {
+      if (window.turnstile) finish();
+      else finish(new Error('Turnstile did not initialize.'));
+    }
+
+    function handleError() {
+      finish(new Error('Turnstile script failed to load.'));
+    }
+
+    timeoutId = window.setTimeout(() => {
+      finish(new Error('Turnstile script timed out.'));
+    }, TURNSTILE_SCRIPT_TIMEOUT_MS);
+
+    script.addEventListener('load', handleLoad);
+    script.addEventListener('error', handleError);
+    document.head.appendChild(script);
+  }).finally(() => {
+    turnstileScriptPromise = null;
+  });
+
+  return turnstileScriptPromise;
+};
+
 export const Contact = () => {
   const ref = useRef<HTMLElement>(null);
   const isInView = useInView(ref, { once: true, margin: '-100px' });
@@ -57,72 +185,139 @@ export const Contact = () => {
   const [errors, setErrors] = useState<FormErrors>({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileStatus, setTurnstileStatus] = useState<TurnstileStatus>(
+    USE_TURNSTILE ? 'loading' : 'idle',
+  );
+  const [turnstileAttempt, setTurnstileAttempt] = useState(0);
+  const [isInAppBrowser] = useState(detectInAppBrowser);
   const turnstileContainerRef = useRef<HTMLDivElement>(null);
   const turnstileWidgetId = useRef<string | null>(null);
+  const verificationTimeoutRef = useRef<number | null>(null);
   const isSubmitting = status === 'submitting';
+  const isVerified = turnstileStatus === 'verified' && turnstileToken.length > 0;
+  const isTurnstileFailure = TURNSTILE_FAILURE_STATUSES.includes(turnstileStatus);
 
   useEffect(() => {
     if (!USE_TURNSTILE) return;
 
     let cancelled = false;
-    const container = turnstileContainerRef.current;
 
-    const renderWidget = () => {
-      if (
-        cancelled ||
-        !container ||
-        !window.turnstile ||
-        turnstileWidgetId.current !== null
-      ) {
+    const clearGuard = () => {
+      if (verificationTimeoutRef.current !== null) {
+        window.clearTimeout(verificationTimeoutRef.current);
+        verificationTimeoutRef.current = null;
+      }
+    };
+
+    const startGuard = (delay: number) => {
+      clearGuard();
+      verificationTimeoutRef.current = window.setTimeout(() => {
+        if (cancelled) return;
+        setTurnstileToken('');
+        setTurnstileStatus('timeout');
+      }, delay);
+    };
+
+    const handleFailure = (nextStatus: TurnstileStatus) => {
+      if (cancelled) return;
+      clearGuard();
+      setTurnstileToken('');
+      setTurnstileStatus(nextStatus);
+    };
+
+    const handleSuccess = (token: string) => {
+      if (cancelled) return;
+      clearGuard();
+      setTurnstileToken(token);
+      setTurnstileStatus('verified');
+    };
+
+    const handleInteractive = () => {
+      if (cancelled) return;
+      startGuard(TURNSTILE_INTERACTIVE_TIMEOUT_MS);
+    };
+
+    const initialize = async () => {
+      setTurnstileStatus('loading');
+      setTurnstileToken('');
+
+      try {
+        await loadTurnstileScript();
+      } catch {
+        handleFailure('load-error');
         return;
       }
 
-      turnstileWidgetId.current = window.turnstile.render(container, {
-        sitekey: TURNSTILE_SITE_KEY as string,
-        action: 'contact',
-        theme: 'dark',
-        appearance: 'interaction-only',
-        size: 'flexible',
-        callback: (token) => setTurnstileToken(token),
-        'expired-callback': () => setTurnstileToken(''),
-        'error-callback': () => setTurnstileToken(''),
-      });
+      if (cancelled) return;
+
+      const container = turnstileContainerRef.current;
+      if (!container || !window.turnstile) {
+        handleFailure('load-error');
+        return;
+      }
+
+      if (turnstileWidgetId.current !== null) {
+        try {
+          window.turnstile.remove(turnstileWidgetId.current);
+        } catch {
+          // The previous widget may already be gone; a fresh render follows.
+        }
+        turnstileWidgetId.current = null;
+      }
+
+      container.innerHTML = '';
+      setTurnstileStatus('ready');
+      startGuard(TURNSTILE_RENDER_TIMEOUT_MS);
+
+      try {
+        turnstileWidgetId.current = window.turnstile.render(container, {
+          sitekey: TURNSTILE_SITE_KEY as string,
+          action: 'contact',
+          theme: 'dark',
+          appearance: 'always',
+          size: 'flexible',
+          retry: 'never',
+          'refresh-expired': 'manual',
+          callback: handleSuccess,
+          'expired-callback': () => handleFailure('expired'),
+          'error-callback': () => handleFailure('error'),
+          'timeout-callback': () => handleFailure('timeout'),
+          'unsupported-callback': () => handleFailure('unsupported'),
+          'before-interactive-callback': handleInteractive,
+          'after-interactive-callback': handleInteractive,
+        });
+      } catch {
+        handleFailure('error');
+      }
     };
 
-    const existingScript = document.getElementById(
-      TURNSTILE_SCRIPT_ID,
-    ) as HTMLScriptElement | null;
-
-    if (existingScript) {
-      if (window.turnstile) {
-        renderWidget();
-      } else {
-        existingScript.addEventListener('load', renderWidget);
-      }
-    } else {
-      const script = document.createElement('script');
-      script.id = TURNSTILE_SCRIPT_ID;
-      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-      script.async = true;
-      script.defer = true;
-      script.addEventListener('load', renderWidget);
-      document.head.appendChild(script);
-    }
+    void initialize();
 
     return () => {
       cancelled = true;
+      clearGuard();
       if (turnstileWidgetId.current !== null && window.turnstile) {
-        window.turnstile.remove(turnstileWidgetId.current);
+        try {
+          window.turnstile.remove(turnstileWidgetId.current);
+        } catch {
+          // Ignore cleanup errors from a widget that is already gone.
+        }
         turnstileWidgetId.current = null;
       }
     };
-  }, []);
+  }, [turnstileAttempt]);
 
-  const resetTurnstile = () => {
+  const restartVerification = () => {
+    if (!USE_TURNSTILE) return;
     setTurnstileToken('');
-    if (turnstileWidgetId.current !== null && window.turnstile) {
-      window.turnstile.reset(turnstileWidgetId.current);
-    }
+    setTurnstileStatus('loading');
+    setTurnstileAttempt((attempt) => attempt + 1);
+  };
+
+  const handleRetryVerification = () => {
+    setStatus('idle');
+    setErrorMessage(null);
+    restartVerification();
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -178,14 +373,15 @@ export const Contact = () => {
       return;
     }
 
-    if (!turnstileToken) {
+    // The button is disabled until this passes, but keep a hard guard so a
+    // programmatic submit can never bypass verification.
+    if (!isVerified) {
       setStatus('error');
-      setErrorMessage('Please complete the verification challenge before sending.');
-      toast({
-        title: 'Verification required',
-        description: 'Complete the verification challenge and try again.',
-        variant: 'destructive',
-      });
+      setErrorMessage(
+        isTurnstileFailure
+          ? 'Please retry the verification challenge before sending.'
+          : 'Please complete the verification challenge before sending.',
+      );
       return;
     }
 
@@ -222,14 +418,16 @@ export const Contact = () => {
       }
 
       form.reset();
-      resetTurnstile();
       setStatus('success');
+      // Tokens are single-use, so prepare a fresh challenge for another message.
+      restartVerification();
       toast({
         title: 'Message sent!',
         description: "Thank you for reaching out. I'll get back to you soon.",
       });
     } catch (error) {
-      resetTurnstile();
+      // Preserve the visitor's form data and give them a fresh token to retry.
+      restartVerification();
       console.error('Contact form submission failed:', error);
 
       const rawMessage = error instanceof Error ? error.message : '';
@@ -438,7 +636,86 @@ export const Contact = () => {
               </div>
 
               {USE_TURNSTILE && (
-                <div ref={turnstileContainerRef} aria-label="Verification challenge" />
+                <div className="space-y-3">
+                  <div
+                    ref={turnstileContainerRef}
+                    className="flex min-h-[65px] w-full items-center justify-center overflow-hidden rounded-xl border border-border bg-secondary/40 p-3"
+                  />
+
+                  <div id="turnstile-status" aria-live="polite" className="space-y-3">
+                    <p
+                      className={`text-xs ${
+                        isVerified
+                          ? 'text-primary'
+                          : isTurnstileFailure
+                            ? 'text-destructive'
+                            : 'text-muted-foreground'
+                      }`}
+                    >
+                      {getTurnstileStatusMessage(turnstileStatus)}
+                    </p>
+
+                    {isTurnstileFailure && (
+                      <button
+                        type="button"
+                        onClick={handleRetryVerification}
+                        className="inline-flex items-center gap-2 rounded-lg border border-border bg-secondary px-3 py-2 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                      >
+                        <RefreshCw size={14} aria-hidden="true" />
+                        Retry Verification
+                      </button>
+                    )}
+
+                    {isInAppBrowser && isTurnstileFailure && (
+                      <div className="space-y-2 rounded-xl border border-primary/30 bg-primary/10 p-4 text-sm">
+                        <p className="font-medium text-foreground">
+                          Open this page in your browser to verify
+                        </p>
+                        <p className="text-muted-foreground">
+                          In-app browsers such as Instagram's can block Cloudflare's verification
+                          step. Tap the <span className="font-semibold">⋯</span> menu in the
+                          top-right corner, then choose{' '}
+                          <span className="font-semibold">Open in browser</span>.
+                        </p>
+                        <p className="text-muted-foreground">
+                          On iPhone, you can also tap the Safari icon. On Android, choose Chrome.
+                          If the option is missing, copy the link below and paste it into Chrome or
+                          Safari.
+                        </p>
+                        <a
+                          href={PORTFOLIO_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label="Open the portfolio in your browser"
+                          className="inline-flex items-center gap-2 break-all text-primary underline underline-offset-2"
+                        >
+                          {PORTFOLIO_URL}
+                          <ExternalLink
+                            size={14}
+                            className="flex-shrink-0"
+                            aria-hidden="true"
+                          />
+                        </a>
+                      </div>
+                    )}
+
+                    {isInAppBrowser && !isTurnstileFailure && !isVerified && (
+                      <p className="text-xs text-muted-foreground">
+                        Using an in-app browser? If the challenge does not appear, open this page
+                        in Chrome or Safari.
+                      </p>
+                    )}
+
+                    {!isInAppBrowser &&
+                      (turnstileStatus === 'unsupported' ||
+                        turnstileStatus === 'load-error') && (
+                        <p className="text-xs text-muted-foreground">
+                          Try updating your browser or opening this page in Chrome, Safari,
+                          Firefox, or Edge.
+                        </p>
+                      )}
+                  </div>
+                </div>
               )}
 
               <div aria-live="polite">
@@ -473,8 +750,9 @@ export const Contact = () => {
 
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || (USE_TURNSTILE && !isVerified)}
                 aria-busy={isSubmitting}
+                aria-describedby={USE_TURNSTILE && !isVerified ? 'turnstile-status' : undefined}
                 className="w-full bg-gradient-primary text-primary-foreground py-4 rounded-xl font-medium flex items-center justify-center gap-2 hover:opacity-90 transition-opacity disabled:opacity-70 disabled:cursor-not-allowed glow-primary"
               >
                 {isSubmitting ? (
@@ -491,9 +769,11 @@ export const Contact = () => {
               </button>
 
               <p className="text-xs text-muted-foreground text-center">
-                {USE_CONTACT_API
-                  ? 'Submitting sends your message securely through Cloudflare and Discord.'
-                  : 'Submitting opens your email app with the message prepared. It is not sent until you send it there.'}
+                {USE_TURNSTILE && !isVerified
+                  ? 'Complete the verification challenge above to enable sending.'
+                  : USE_CONTACT_API
+                    ? 'Submitting sends your message securely through Cloudflare and Discord.'
+                    : 'Submitting opens your email app with the message prepared. It is not sent until you send it there.'}
               </p>
             </form>
           </motion.div>

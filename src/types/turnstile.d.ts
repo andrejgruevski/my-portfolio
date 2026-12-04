@@ -7,9 +7,15 @@ declare global {
     theme?: 'light' | 'dark' | 'auto';
     appearance?: 'always' | 'execute' | 'interaction-only';
     size?: 'normal' | 'compact' | 'flexible';
+    retry?: 'auto' | 'never';
+    'refresh-expired'?: 'auto' | 'manual' | 'never';
     callback?: (token: string) => void;
     'expired-callback'?: () => void;
     'error-callback'?: (errorCode?: string) => void;
+    'timeout-callback'?: () => void;
+    'unsupported-callback'?: () => void;
+    'before-interactive-callback'?: () => void;
+    'after-interactive-callback'?: () => void;
   }
 
   interface TurnstileApi {
