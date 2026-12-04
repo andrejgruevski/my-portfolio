@@ -8,9 +8,9 @@ export const About = () => {
   const isInView = useInView(ref, { once: true, margin: '-100px' });
 
   const stats = [
-    { icon: Code2, label: 'Focus', value: 'Full-Stack' },
-    { icon: GraduationCap, label: 'Education', value: 'FINKI CS' },
-    { icon: Globe, label: 'Languages', value: 'MK / EN' },
+    { icon: Code2, label: 'Focus', value: 'Full-Stack Development' },
+    { icon: GraduationCap, label: 'Education', value: 'Computer Science · FINKI' },
+    { icon: Globe, label: 'Languages', value: 'Macedonian / English' },
   ];
 
   return (
@@ -28,22 +28,23 @@ export const About = () => {
               About Me
             </span>
             <h2 className="font-display text-3xl md:text-4xl font-bold mb-6">
-              Developer by Choice,
+              Turning Ideas Into
               <br />
-              <span className="text-gradient">Problem Solver</span> by Nature
+              <span className="text-gradient">Real Applications.</span>
             </h2>
             <div className="space-y-4 text-muted-foreground leading-relaxed">
               <p>
-                I'm a Computer Science student at FINKI, Skopje, driven by an obsession 
-                with building software that's not just functional, but exceptional. Since 2022, 
-                I've been diving deep into the world of algorithms, data structures, and 
-                full-stack development.
+                I'm a Computer Science student at FINKI in Skopje with a strong interest in
+                both frontend and backend development. Through hands-on coursework and personal
+                projects, I've built web applications using React and TypeScript on the frontend,
+                and Java with Spring Boot and SQL on the backend, learning how to turn
+                requirements into reliable, maintainable software.
               </p>
               <p>
-                My approach is simple: understand the problem deeply, design elegant solutions, 
-                and write code that future developers will thank me for. Whether it's crafting 
-                responsive interfaces or optimizing backend logic, I bring the same level of 
-                precision and care to every project.
+                I care about clean architecture, clear code, and interfaces that feel intuitive
+                to use. Beyond my studies, I keep growing professionally by exploring new tools
+                and best practices, deepening my understanding of the full stack, and looking for
+                opportunities to apply what I learn to real-world problems.
               </p>
             </div>
           </div>

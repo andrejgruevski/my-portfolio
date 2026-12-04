@@ -18,9 +18,6 @@ export const Skills = () => {
           transition={{ duration: 0.8 }}
           className="text-center mb-16"
         >
-          <span className="text-primary font-display text-sm tracking-widest uppercase mb-4 block">
-            Expertise
-          </span>
           <h2 className="font-display text-3xl md:text-4xl font-bold">
             Technical <span className="text-gradient">Skills</span>
           </h2>
